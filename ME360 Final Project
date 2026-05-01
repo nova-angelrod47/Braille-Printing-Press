@@ -1,0 +1,114 @@
+import matplotlib.pyplot as plt
+
+# --- HARDWARE CONFIGURATION ---
+VERTICAL_LIMIT = 240.0   # Elevator (X and Y translate together)
+HORIZONTAL_LIMIT = 190.0  # Carriage (Z)
+
+# Starting Positions (Starts at top right of page)
+START_XY = 30.0    
+START_Z = 30.0    
+
+XY_FEEDRATE = 15000  
+Z_FEEDRATE = 10000    
+
+SOLENOID_PIN = 9    
+PUNCH_DELAY_MS = 80    
+PULSE_DURATION_MS = 150 
+RETRACT_DELAY_MS = 80  
+LETTER_PAUSE_MS = 80   
+
+DOT_SPACING = 2.5   
+LETTER_SPACING = 8.0  
+LINE_SPACING = 15.0   
+
+# --- DICTIONARY ---
+braille_dict = {
+    'a': [(-2.5, 0)], 
+    'b': [(-2.5, 0), (-2.5, 2.5)], 
+    'c': [(-2.5, 0), (0, 0)],
+    'd': [(-2.5, 0), (0, 0), (0, 2.5)],
+    'e': [(-2.5, 0), (0, 2.5)],
+    'f': [(-2.5, 0), (-2.5, 2.5), (0, 0)],
+    'g': [(-2.5, 0), (-2.5, 2.5), (0, 0), (0, 2.5)],
+    'h': [(-2.5, 0), (-2.5, 2.5), (0, 2.5)], 
+    'i': [(-2.5, 2.5), (0, 0)],
+    'j': [(-2.5, 2.5), (0, 0), (0, 2.5)],
+    'k': [(-2.5, 0), (-2.5, 5.0)], 'l': [(-2.5, 0), (-2.5, 2.5), (-2.5, 5.0)],
+    'm': [(-2.5, 0), (-2.5, 5.0), (0, 0)], 'n': [(-2.5, 0), (-2.5, 5.0), (0, 0), (0, 2.5)],
+    'o': [(-2.5, 0), (-2.5, 5.0), (0, 2.5)], 'p': [(-2.5, 0), (-2.5, 2.5), (-2.5, 5.0), (0, 0)],
+    'q': [(-2.5, 0), (-2.5, 2.5), (-2.5, 5.0), (0, 0), (0, 2.5)], 'r': [(-2.5, 0), (-2.5, 2.5), (-2.5, 5.0), (0, 2.5)],
+    's': [(-2.5, 2.5), (-2.5, 5.0), (0, 0)], 't': [(-2.5, 2.5), (-2.5, 5.0), (0, 0), (0, 2.5)],
+    'u': [(-2.5, 0), (-2.5, 5.0), (0, 5.0)], 'v': [(-2.5, 0), (-2.5, 2.5), (-2.5, 5.0), (0, 5.0)],
+    'w': [(-2.5, 2.5), (0, 0), (0, 2.5), (0, 5.0)], 'x': [(-2.5, 0), (-2.5, 5.0), (0, 0), (0, 5.0)],
+    'y': [(-2.5, 0), (-2.5, 5.0), (0, 0), (0, 2.5), (0, 5.0)], 'z': [(-2.5, 0), (-2.5, 5.0), (0, 2.5), (0, 5.0)],
+    ' ': [] 
+}
+
+# --- PRINT CODE ---
+def generate_braille_gcode(text):
+    gcode = []
+    px, py = [], []
+    
+    gcode.append(f"; DOCUMENT STYLE: Z20 to Z200")
+    gcode.append("G90")
+    
+    curr_xy = START_XY
+    curr_z = START_Z
+    
+    words = text.split(' ')
+    
+    for word in words:
+        # Calculate width of the word (number of letters * spacing)
+        word_width = len(word) * LETTER_SPACING
+        
+        # If the whole word won't fit, moves to next line
+        if (curr_z + word_width) > HORIZONTAL_LIMIT and curr_z != START_Z:
+            curr_z = START_Z
+            curr_xy += LINE_SPACING
+            gcode.append("; --- WORD WRAP: MOVING TO NEXT LINE ---")
+
+        # Process each character in the word
+        for char in word.lower():
+            gcode.append(f"G4 P{LETTER_PAUSE_MS}")
+            dots = braille_dict.get(char, [])
+            for dz, dxy in dots:
+                tz = min(210, max(0, curr_z + dz))
+                txy = curr_xy + dxy 
+                
+                gcode.append(f"G1 Z{tz:.2f} F{Z_FEEDRATE}")
+                gcode.append(f"G1 X{txy:.2f} Y{txy:.2f} F{XY_FEEDRATE}")
+                
+                gcode.append(f"G4 P{PUNCH_DELAY_MS}")
+                gcode.append(f"M42 P9 S255\nG4 P{PULSE_DURATION_MS}\nM42 P9 S0")
+                gcode.append(f"G4 P{RETRACT_DELAY_MS}")
+                
+                px.append(tz); py.append(txy)
+
+            # Space after each letter to move to next letter position
+            curr_z += LETTER_SPACING 
+        
+        # Space after the word to emulate a blank space between each word 
+        curr_z += LETTER_SPACING
+        
+    # HOME SEQUENCE
+    gcode.append("; Force Homing Sequence")
+    gcode.append(f"G1 Z0 F{Z_FEEDRATE}")
+    gcode.append(f"G4 P400")
+    gcode.append(f"G1 X0 Y0 F{XY_FEEDRATE}")
+    gcode.append(f"G4 P400")
+    
+    with open("crater_braille.gcode", "w") as f:
+        f.write("\n".join(gcode))
+    
+    plt.figure(figsize=(8, 6))
+    plt.gca().invert_yaxis() 
+    plt.gca().invert_xaxis() 
+    plt.scatter(px, py, s=25,color='blue')
+    plt.plot([0, 215, 215, 0, 0], [0, 0, 260, 260, 0])
+    plt.title(f"Backside Punching View: {text}")
+    plt.xlabel("Soleonoid Horizontal Position")
+    plt.ylabel("Solenoid Vertical Position")
+    plt.show()
+
+word = input("Enter word/phrase: ")
+generate_braille_gcode(word)
